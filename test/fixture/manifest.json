@@ -1,0 +1,13 @@
+{
+  "manifestVersion": "1",
+  "gameId": "registry-action-fixture",
+  "version": "1.0.0",
+  "sdkVersion": "1.0.0",
+  "title": "Registry Action Fixture",
+  "surfaces": [
+    { "kind": "host-display", "id": "host", "entry": "/host.html", "required": true },
+    { "kind": "controller", "id": "controller", "entry": "/controller.html", "required": true }
+  ],
+  "capabilities": [],
+  "permissions": []
+}

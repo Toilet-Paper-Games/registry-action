@@ -1,0 +1,52 @@
+name: Verify Registry Action
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Test version resolution
+        run: node --test test/resolve-game.test.mjs
+      - name: Start the local registry fixture
+        run: |
+          node test/registry-fixture.mjs "$RUNNER_TEMP/registry-requests" &
+          echo "$!" > "$RUNNER_TEMP/registry-fixture.pid"
+      - name: Exercise the action
+        id: registry
+        uses: ./
+        with:
+          working-directory: test/fixture
+          registry-url: http://127.0.0.1:8719
+          api-key: fixture-key
+      - name: Check the registry received the expected requests
+        if: steps.registry.outputs.game-id != ''
+        env:
+          VERSION: ${{ steps.registry.outputs.game-version }}
+        run: |
+          test "$VERSION" = "1.0.0-ci.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            test ! -e "$RUNNER_TEMP/registry-requests"
+          else
+            diff -u <(printf 'uploaded\nsubmitted\n') "$RUNNER_TEMP/registry-requests"
+          fi
+      - name: Stop the local registry fixture
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/registry-fixture.pid" ]]; then
+            kill "$(cat "$RUNNER_TEMP/registry-fixture.pid")"
+          fi

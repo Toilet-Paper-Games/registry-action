@@ -1,0 +1,12 @@
+{
+  "name": "registry-action-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "bundle": "tpgames bundle",
+    "register": "tpgames register"
+  },
+  "devDependencies": {
+    "@tpgames/sdk-dev-kit": "0.4.2"
+  }
+}

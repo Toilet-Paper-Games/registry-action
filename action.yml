@@ -1,0 +1,144 @@
+name: TP Games Registry
+description: Check a standalone game, retain its registry bundle, and submit default-branch builds for review.
+branding:
+  icon: upload-cloud
+  color: blue
+inputs:
+  working-directory:
+    description: Directory with package.json and package-lock.json
+    default: '.'
+  game-id:
+    description: Game ID override for projects without tpgames.json
+  game-version:
+    description: Base version override for projects without tpgames.json
+  game-title:
+    description: Game title override for projects without tpgames.json
+  bundle-script:
+    description: npm script that validates or builds the ZIP
+    default: bundle
+  output-directory:
+    description: ZIP output directory relative to working-directory
+    default: dist
+  registry-url:
+    description: Registry base URL override
+  api-key:
+    description: Owner's scoped registry API key passed from an Actions secret
+  install-chromium:
+    description: Install Chromium and its runner dependencies before the checks
+    default: 'false'
+outputs:
+  game-id:
+    description: ID from the game bundle
+    value: ${{ steps.game.outputs.game-id }}
+  game-version:
+    description: Unique version assigned to the game bundle
+    value: ${{ steps.game.outputs.game-version }}
+runs:
+  using: composite
+  steps:
+    - name: Resolve CI skip
+      id: ci
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+      run: |
+        if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+          if [[ -z "$COMMIT_MESSAGE" ]]; then
+            COMMIT_MESSAGE="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA" --jq '.commit.message')"
+          fi
+          if head -n 1 <<< "$COMMIT_MESSAGE" | grep -Eiq '^(ci-skip:|\[ci skip\]|\[ci-skip\]|\[skip ci\]|\[skip-ci\]|\[cf-pages-skip\])'; then
+            echo 'Game validation skipped by the head commit subject.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+          fi
+        fi
+
+    - name: Check out the game
+      if: steps.ci.outputs.skip != 'true'
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      with:
+        persist-credentials: false
+
+    - name: Set up Node.js
+      if: steps.ci.outputs.skip != 'true'
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      with:
+        node-version: '24'
+        cache: npm
+        cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
+
+    - name: Determine game bundle version
+      if: steps.ci.outputs.skip != 'true'
+      id: game
+      working-directory: ${{ inputs.working-directory }}
+      shell: bash
+      env:
+        INPUT_GAME_ID: ${{ inputs.game-id }}
+        INPUT_GAME_VERSION: ${{ inputs.game-version }}
+        INPUT_GAME_TITLE: ${{ inputs.game-title }}
+      run: node "$GITHUB_ACTION_PATH/resolve-game.mjs"
+
+    - name: Install dependencies
+      if: steps.ci.outputs.skip != 'true'
+      working-directory: ${{ inputs.working-directory }}
+      shell: bash
+      run: npm ci
+
+    - name: Install Chromium
+      if: steps.ci.outputs.skip != 'true' && inputs.install-chromium == 'true'
+      working-directory: ${{ inputs.working-directory }}
+      shell: bash
+      run: npx --no-install playwright install --with-deps chromium
+
+    - name: Check and bundle the game
+      if: steps.ci.outputs.skip != 'true'
+      working-directory: ${{ inputs.working-directory }}
+      shell: bash
+      env:
+        BUNDLE_SCRIPT: ${{ inputs.bundle-script }}
+        TPG_OUTPUT_DIR: ${{ inputs.output-directory }}
+        TPG_GAME_ID: ${{ steps.game.outputs.game-id }}
+        TPG_GAME_VERSION: ${{ steps.game.outputs.game-version }}
+        TPG_GAME_TITLE: ${{ steps.game.outputs.game-title }}
+      run: |
+        npm run typecheck --if-present
+        npm run test --if-present
+        if [[ "$BUNDLE_SCRIPT" == bundle ]]; then
+          npm run check:tpg-boundaries --if-present
+        fi
+        npm run "$BUNDLE_SCRIPT"
+
+    - name: Retain the registry ZIP
+      if: steps.ci.outputs.skip != 'true'
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: ${{ steps.game.outputs.game-id }}-${{ steps.game.outputs.game-version }}
+        path: ${{ inputs.working-directory }}/${{ inputs.output-directory }}/${{ steps.game.outputs.game-id }}-${{ steps.game.outputs.game-version }}.zip
+        if-no-files-found: error
+        retention-days: 14
+
+    - name: Submit the game to the registry
+      if: >-
+        steps.ci.outputs.skip != 'true' &&
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+        (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      working-directory: ${{ inputs.working-directory }}
+      shell: bash
+      env:
+        TPG_API_KEY: ${{ inputs.api-key }}
+        TPG_REGISTRY_URL: ${{ inputs.registry-url || 'https://tpg-registry.tp-games.workers.dev' }}
+        TPG_GAME_ID: ${{ steps.game.outputs.game-id }}
+        TPG_GAME_VERSION: ${{ steps.game.outputs.game-version }}
+        TPG_GAME_TITLE: ${{ steps.game.outputs.game-title }}
+        TPG_OUTPUT_DIR: ${{ inputs.output-directory }}
+        TPG_REGISTER_MODE: submit
+      run: |
+        if [[ -z "$TPG_API_KEY" ]]; then
+          echo '::warning::Registry submission skipped. Configure the TPG_API_KEY repository secret.'
+          echo 'Registry submission skipped because the TPG_API_KEY repository secret is missing.' >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
+
+        npm run register
+        printf 'Submitted `%s` version `%s` for registry review.\n' "$TPG_GAME_ID" "$TPG_GAME_VERSION" >> "$GITHUB_STEP_SUMMARY"

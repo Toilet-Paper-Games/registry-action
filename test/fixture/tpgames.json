@@ -1,0 +1,16 @@
+{
+  "game": {
+    "id": "registry-action-fixture",
+    "version": "1.0.0",
+    "title": "Registry Action Fixture"
+  },
+  "bundle": {
+    "manifest": "manifest.json",
+    "output": "dist",
+    "clean": true,
+    "copies": [
+      { "from": "game.html", "to": "host.html" },
+      { "from": "game.html", "to": "controller.html" }
+    ]
+  }
+}
